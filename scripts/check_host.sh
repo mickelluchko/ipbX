@@ -2,6 +2,13 @@
 # Reusable host regressions. No phone socket, mirror window or real clipboard.
 set -eu
 cd "$(dirname "$0")/.."
+# The AX/MCP code needs Python 3.11+ (asyncio.timeout). Check python3 on PATH
+# rather than taking an interpreter variable: the tests start python3 children too.
+if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+  echo "check_host: python3 must be Python 3.11+; found: $(python3 --version 2>&1 || echo none)" >&2
+  echo "check_host: put a newer python3 first on PATH, e.g. PATH=\"/path/to/venv/bin:\$PATH\" make check-host" >&2
+  exit 2
+fi
 python3 scripts/test_ax.py
 python3 scripts/test_mcp.py
 python3 scripts/test_interface_contract.py

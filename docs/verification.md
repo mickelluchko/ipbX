@@ -14,8 +14,8 @@ macOS 26.6.2 with an iPhone 12 on iOS 27.3; see the 2026-12-01 record at the end
 **Open, agent-fixable:** the fix is not yet verified on a macOS 27 host, which is the
 supported matrix. The default interactive coordinates also don't fit an iPhone 12:
 `TEXT_CLEAR_XY`/`KEY_CLOSE_XY` need the per-device overrides given in that record.
-`check_host.sh` runs plain `python3`, so with a system Python 3.9 the AX tests fail on
-`asyncio.timeout` instead of reporting that Python 3.11+ is required.
+`check_host.sh` now stops with exit 2 and a clear message when `python3` is older than 3.11
+(fixed 2026-12-01, see the record at the end).
 
 ### v0.6.0 publication decision (2026-11-03)
 
@@ -7810,3 +7810,20 @@ No consecutive frames were identical.
 
 **Not covered:** a macOS 27 host with CoreDevice 689.x, `SMOKE_AX`, `ipb stream`/`ipb mirror`
 interactive use beyond the signal/orphan step, and MCP device effects.
+
+## 2026-12-01 — check_host.sh requires Python 3.11+ (host only)
+
+**Reproduction:** on macOS 26.6.2 the first `python3` on `PATH` is `/usr/bin/python3` 3.9.6.
+`make check-host` reported 122 failures and 2 errors in `test_ax.py`, all from
+`AttributeError: module 'asyncio' has no attribute 'timeout'`, with no hint that the
+interpreter was the problem. Any developer whose default `python3` is the system one hits this.
+
+**Fix:** `scripts/check_host.sh` checks `python3` before running any test. If it is older than
+3.11 or missing, the script prints the version it found and how to put a newer `python3` first
+on `PATH`, then exits 2. It doesn't take an interpreter variable, because the tests themselves
+start `python3` (for example `test_smoke_matrix.sh`). CI already uses `setup-python` 3.12, so
+CI is unaffected.
+
+**Verification:** `sh scripts/check_host.sh` with the system Python exits 2 with
+`check_host: python3 must be Python 3.11+; found: Python 3.9.6`. With python3.12 first on
+`PATH`, it exits 0 and the full host suite passes. No device was used.
