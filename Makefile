@@ -25,7 +25,12 @@ DEVICE_LDFLAGS = \
 	-F$(SDK_PRIVATE_FRAMEWORKS) \
 	-framework Foundation -framework CoreFoundation \
 	-framework CoreDevice -framework CoreDeviceUtilities \
-	-framework RemoteXPC -framework Mercury -framework UniversalHID
+	-framework RemoteXPC -framework Mercury -framework UniversalHID \
+	-Xlinker -rpath -Xlinker /Library/Apple/System/Library/PrivateFrameworks
+# CoreDevice 689.x ships Mercury with install name @rpath/Mercury.framework/...;
+# without an LC_RPATH dyld aborts at launch. Resolve it to the system copy that
+# CoreDevice itself loads: the /Library/Developer copy would load a second
+# Mercury image with duplicate ObjC classes (RemoteXPCPair, RemoteXPCShim).
 
 PREFIX ?= /usr/local
 

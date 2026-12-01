@@ -2,7 +2,20 @@
 
 ## Open items — current state (living section)
 
-**Updated 2026-11-03. This section is overwritten; dated records below are append-only.**
+**Updated 2026-12-01. This section is overwritten; dated records below are append-only.**
+
+### CoreDevice 689.2 Mercury rpath (2026-12-01, fixed in source, uncommitted)
+
+On CoreDevice 689.2 (Xcode 27.2), `Mercury.framework` has install name
+`@rpath/Mercury.framework/Versions/A/Mercury`, and every device binary aborted at launch
+in dyld ("no LC_RPATH's found"). The Makefile now adds the rpath
+`/Library/Apple/System/Library/PrivateFrameworks`. The fix passes the smoke gate on
+macOS 26.6.2 with an iPhone 12 on iOS 27.3; see the 2026-12-01 record at the end.
+**Open, agent-fixable:** the fix is not yet verified on a macOS 27 host, which is the
+supported matrix. The default interactive coordinates also don't fit an iPhone 12:
+`TEXT_CLEAR_XY`/`KEY_CLOSE_XY` need the per-device overrides given in that record.
+`check_host.sh` runs plain `python3`, so with a system Python 3.9 the AX tests fail on
+`asyncio.timeout` instead of reporting that Python 3.11+ is required.
 
 ### v0.6.0 publication decision (2026-11-03)
 
@@ -7728,3 +7741,72 @@ Formula-only PR#6 passes CI39574491943 and merges at
 Release asset exactly. Full reports/downloads and model-usage metadata remain outside Git
 in the local v0.5.0 release state directory. This record documents publication, not
 new physical acceptance.
+
+## 2026-12-01 — CoreDevice 689.2 Mercury rpath fix; smoke gate on macOS 26.6.2 + iPhone 12 iOS 27.3
+
+**Setup:** host macOS 26.6.2 (25G83), Xcode 27.2 (27B52), CoreDevice/devicectl 689.2. Device
+MickelTestDevice, iPhone 12 (iPhone13,2), iOS 27.3 (24C5058a), CoreDevice UUID
+`616C0765-D237-57BD-A931-4BCEDC12AE6B`. Source: `8c227a1` plus the Makefile change below,
+uncommitted. This host is outside the supported macOS 27 matrix, so this record is development
+evidence only.
+
+**Reproduction (Rule 3):** after `make all`, `build/ipb-helper` with no arguments aborts:
+`dyld: Library not loaded: @rpath/Mercury.framework/Versions/A/Mercury ... Reason: no LC_RPATH's found`
+(exit 134). `build/test-input-reports` aborts the same way, which makes `make check-host`
+fail. Every `bin/ipb` device verb reaches this crash, so any user on this CoreDevice hits it.
+
+**Evidence (Apple metadata, `otool`):**
+- `otool -D /Library/Developer/PrivateFrameworks/Mercury.framework/Mercury` prints
+  `@rpath/Mercury.framework/Versions/A/Mercury`.
+- CoreDevice's own install name is absolute
+  (`/Library/Developer/PrivateFrameworks/CoreDevice.framework/Versions/A/CoreDevice`).
+- *Inference, not verified here:* older CoreDevice releases (651.19 in CI) used an absolute
+  Mercury install name, which is why CI never needed an rpath.
+
+**Choice of rpath:** with `-add_rpath /Library/Developer/PrivateFrameworks` on a scratch copy,
+dyld loads a second Mercury image, and the ObjC runtime warns about duplicate classes
+(`RemoteXPCPair`, `RemoteXPCShim`, `Mercury.XPCEndpoint`) shared with
+`/Library/Apple/System/Library/PrivateFrameworks/Mercury.framework`. With
+`/Library/Apple/System/Library/PrivateFrameworks`, the helper starts cleanly and prints its
+usage error. The Makefile appends
+`-Xlinker -rpath -Xlinker /Library/Apple/System/Library/PrivateFrameworks` to `DEVICE_LDFLAGS`,
+which covers ipb-helper, ipb-mirror, ipb-mirror-probe, test-input-reports and
+test-mirror-keyboard. `ipb-video` doesn't link Mercury.
+
+**Host gate:** `make check-host` passes with python3.12 first on `PATH`: 89 AX, 42 MCP,
+9, 3 and 10 unit tests, plus the fixture, keyboard, geometry, device-control, input-report and
+mirror-keyboard contracts. With the system python3 (3.9.6), the AX tests fail on
+`asyncio.timeout`, which is an environment problem, not a product regression.
+
+**Device runs:** `DEVICE_ID=<uuid> scripts/smoke_matrix.sh`. Artefacts are in
+`~/.local/state/ipb/20261201-macos26-rpath/`.
+
+| Run | Mode | Result | Cause |
+| --- | --- | --- | --- |
+| `noninteractive` | default | FAIL, 15 steps | Device locked: DDI mount CoreDeviceError 12040 / 10003, so the socket request is refused with 1001. Not an ipb fault |
+| `noninteractive2` | default | **PASS** (exit 0) | Device unlocked; all service-ids resolve, including gesture `0x501`; mirror SIGTERM leaves no orphan |
+| `interactive` | `SMOKE_INTERACTIVE=1` | FAIL, 1 step | The default `TEXT_CLEAR_XY` 0.763 0.569 misses the iPhone 12 clear button; text stayed (screenshot `14_after_text_clear`). Weather's first-launch location alert also absorbed Home/Recents frames 04–06 |
+| `interactive2` | + iPhone 12 overrides | FAIL, 6 steps | The Weather location alert came back and blocked Home/Recents/swipe/scroll (frames 03–08 show it over Settings). It was answered between frames 08 and 09; the screenshots don't show whether by the operator or by a test touch, and Weather now has location access |
+| `interactive3` | + overrides | FAIL, 1 step | The iOS paste permission prompt ("Settings would like to paste from dtpasteboardd") went unanswered for 30 s; by design the gate never answers it. All earlier steps passed, with recents and swipe effects confirmed visually |
+| `interactive4` | + overrides, operator allowed paste | **PASS** (exit 0, 61 steps rc=0, 0 failures) | — |
+
+iPhone 12 overrides: `TEXT_CLEAR_XY="0.762 0.604" KEY_CLOSE_XY="0.913 0.604"`, measured from the
+`14_literal_text` screenshot. The defaults `TAP_XY` and `KEY_XY` fit this device.
+
+**Visual inspection of `interactive4` (Rule 4):**
+
+| Screenshot | Shows |
+| --- | --- |
+| `03_after_tap` | Weather open |
+| `05_after_recents` | App switcher |
+| `08_after_scroll` | Settings at the top |
+| `10_after_long` | Weather widget context menu |
+| `13_after_key` | "a" in Settings search with results |
+| `14_literal_text` | `ipb-中文🙂 A1!` complete in the field |
+| `14_after_text_clear` | Field empty |
+| `15_final_home` | Home screen |
+
+No consecutive frames were identical.
+
+**Not covered:** a macOS 27 host with CoreDevice 689.x, `SMOKE_AX`, `ipb stream`/`ipb mirror`
+interactive use beyond the signal/orphan step, and MCP device effects.
